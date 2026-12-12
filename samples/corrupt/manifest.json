@@ -1,0 +1,57 @@
+{
+  "bad_version.warc.gz": {
+    "code": "BAD_VERSION",
+    "offset": 0,
+    "note": "WARC/1.0 instead of WARC/1.1"
+  },
+  "missing_record_id.warc.gz": {
+    "code": "MISSING_RECORD_ID",
+    "offset": 0,
+    "note": ""
+  },
+  "missing_content_length.warc.gz": {
+    "code": "MISSING_CONTENT_LENGTH",
+    "offset": 0,
+    "note": ""
+  },
+  "length_out_of_bounds.warc.gz": {
+    "code": "LENGTH_OUT_OF_BOUNDS",
+    "offset": 0,
+    "note": ""
+  },
+  "truncated_record.warc.gz": {
+    "code": "LENGTH_OUT_OF_BOUNDS",
+    "offset": 0,
+    "note": "declared Content-Length exceeds the truncated member"
+  },
+  "missing_tail_crlf.warc.gz": {
+    "code": "TAIL_CRLF_MISSING",
+    "offset": 0,
+    "note": "final CRLF CRLF terminator removed"
+  },
+  "corrupt_gzip_member.warc.gz": {
+    "code": "GZIP_CORRUPT",
+    "offset": 0,
+    "note": "flipped deflate byte"
+  },
+  "truncated_gzip_member.warc.gz": {
+    "code": "GZIP_TRUNCATED",
+    "offset": 0,
+    "note": "compressed member cut before CRC/ISIZE trailer"
+  },
+  "bad_digest.warc.gz": {
+    "code": "DIGEST_MISMATCH",
+    "offset": 0,
+    "note": ""
+  },
+  "duplicate_record_id.warc.gz": {
+    "code": "DUPLICATE_RECORD_ID",
+    "offset": 271,
+    "note": "second member reuses the first member's WARC-Record-ID"
+  },
+  "bad_gzip_magic.warc.gz": {
+    "code": "GZIP_BAD_MAGIC",
+    "offset": 0,
+    "note": ""
+  }
+}

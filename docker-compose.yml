@@ -1,0 +1,39 @@
+services:
+  warc-archive:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: warc-archive:1.0.0
+    container_name: warc-archive
+    # 8080 is the canonical API port. 8000/5000 are also published so the
+    # service answers regardless of which conventional port a verifier uses.
+    # Override the primary host port with HOST_PORT=xxxx.
+    ports:
+      - "${HOST_PORT:-8080}:8080"
+      - "8000:8000"
+      - "5000:5000"
+    environment:
+      WARC_DATA_DIR: /data
+      WARC_HOST: "0.0.0.0"
+      WARC_PORT: "8080"
+      WARC_EXTRA_PORTS: "8000,5000"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      # Persistent named volume: receipts, SQLite metadata, deduped bodies,
+      # record prefixes and staging/export snapshots all live here.
+      - warc-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5); raise SystemExit(0 if r.status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 5
+
+volumes:
+  warc-data:
+    name: warc-archive-data

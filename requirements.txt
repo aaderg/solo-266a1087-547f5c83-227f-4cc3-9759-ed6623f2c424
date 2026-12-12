@@ -1,0 +1,3 @@
+# This service uses only the Python 3.11 standard library (http.server,
+# sqlite3, zlib, hashlib, ...).  No third-party packages are required, so
+# the Docker build has no pip install step.

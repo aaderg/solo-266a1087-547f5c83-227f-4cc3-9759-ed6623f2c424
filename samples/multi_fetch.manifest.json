@@ -1,0 +1,23 @@
+{
+  "file": "multi_fetch.warc.gz",
+  "record_count": 6,
+  "urls": {
+    "http://example.com/": 3,
+    "http://example.com/page-a": 2,
+    "http://example.com/page-b": 1
+  },
+  "unique_bodies": 3,
+  "member_offsets": [
+    0,
+    411,
+    821,
+    1235,
+    1586,
+    1938
+  ],
+  "bodies": {
+    "http://example.com/": 1984,
+    "http://example.com/page-a": 1676,
+    "http://example.com/page-b": 70
+  }
+}
