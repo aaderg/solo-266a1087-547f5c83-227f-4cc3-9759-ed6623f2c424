@@ -26,6 +26,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from typing import Optional
@@ -477,6 +478,107 @@ def run(base_url: Optional[str], keep_dir: bool) -> int:
         # Delete by internal uid alias works too.
         st, dresp, _h, _d = client.json("DELETE", f"/api/records/{victim_uid}")
         check("delete by uid of already-deleted -> 404", st == 404, f"status={st}")
+
+        # ---- T9b shared-body delete/upload race ---------------------------
+        # Delete of upload A and re-upload of the *same bytes* under B race.
+        # B is acknowledged (200 + full receipt) but dedups against a body A
+        # owns; a delete that commits between publish and commit could unlink
+        # it.  Every acknowledged upload must stay fully exportable by request
+        # id and by URL, byte-for-byte, in any interleaving.
+        race_url = "http://race-shared.example/body"
+        shared_body = (b"shared-body-delete-upload-race-pattern-" * 4096)
+        last_round_ref: list[str] = []
+        race_ok = True
+        race_detail = ""
+        for round_no in range(24):
+            old_rid = f"race-old-{round_no}"
+            new_rid = f"race-new-{round_no}"
+            round_url = f"http://race-shared.example/body/{round_no}"
+            round_records = [
+                warc.build_response_record(
+                    record_id=f"urn:uuid:shared-{round_no}-{i}-0000-4000-8000-0000000000{i}",
+                    url=round_url, body=shared_body + f"#{i}".encode(),
+                ) for i in range(2)
+            ]
+            round_bytes = b"".join(warc.gzip_member_bytes(r) for r in round_records)
+            round_ref = [hashlib.sha256(r).hexdigest() for r in round_records]
+            last_round_ref = round_ref
+            qround = urllib.parse.quote(round_url, safe="")
+            st, _r, _h, _raw = client.json("PUT", f"/api/uploads/{old_rid}", body=round_bytes)
+            if st != 200:
+                race_ok = False
+                race_detail = f"round {round_no}: seed upload status {st}"
+                break
+            result: dict = {}
+
+            def _upload(rid: str = new_rid, body: bytes = round_bytes) -> None:
+                try:
+                    result["put"] = client.json("PUT", f"/api/uploads/{rid}", body=body)
+                except Exception as exc:  # noqa: BLE001
+                    result["exc"] = repr(exc)
+
+            t = threading.Thread(target=_upload)
+            t.start()
+            time.sleep(0.0005 + 0.0002 * (round_no % 8))
+            dst, _d, _h, draw = client.json("DELETE", f"/api/uploads/{old_rid}")
+            t.join(timeout=120)
+            if "exc" in result:
+                race_ok = False
+                race_detail = f"round {round_no}: upload exception {result['exc']}"
+                break
+            ust, _ur, _uh, uraw = result["put"]
+            if dst != 200 or ust != 200:
+                race_ok = False
+                race_detail = f"round {round_no}: delete={dst} upload={ust} {draw[:120]!r} {uraw[:120]!r}"
+                break
+            for path, want in (
+                (f"/api/uploads/{new_rid}/export", 2),
+                (f"/api/export?url={qround}", 2),
+            ):
+                est, eh, ebody = client.request("GET", path)
+                epath = os.path.join(tmp, "race-shared.warc.gz")
+                with open(epath, "wb") as f:
+                    f.write(ebody)
+                got = member_decompressed_hashes(
+                    epath, os.path.join(tmp, f"race-shared-m-{round_no}")
+                )
+                if est != 200 or eh.get("x-record-count") != str(want) or got != round_ref:
+                    race_ok = False
+                    race_detail = (
+                        f"round {round_no}: {path} status={est} "
+                        f"count={eh.get('x-record-count')} bytes_equal={got == round_ref}"
+                    )
+                    break
+            if not race_ok:
+                break
+            # The deleted upload must stay gone (receipt + exports 404).
+            st, _r, _h, _raw = client.json("GET", f"/api/uploads/{old_rid}")
+            if st != 404:
+                race_ok = False
+                race_detail = f"round {round_no}: deleted receipt still visible ({st})"
+                break
+        check("delete/upload race: acknowledged upload exports all records by id and URL",
+              race_ok, race_detail)
+
+        # The survivors must also be intact after a hard kill + restart.
+        if own_server is not None and datadir is not None and race_ok:
+            kill9(own_server)
+            own_server = spawn_server(datadir, port, os.path.join(tmp, "server.log.restart"))
+            check("restart after race: server healthy", wait_health(client, timeout=25), "restart failed")
+            new_rid = "race-new-23"
+            st, _h, ebody = client.request("GET", f"/api/uploads/{new_rid}/export")
+            epath = os.path.join(tmp, "race-shared-restart.warc.gz")
+            with open(epath, "wb") as f:
+                f.write(ebody)
+            got = member_decompressed_hashes(epath, os.path.join(tmp, "race-shared-restart-m-final"))
+            check("restart after race: acknowledged upload still byte-identical",
+                  st == 200 and got == last_round_ref, f"status={st} equal={got == last_round_ref}")
+            st, _r, _h, _raw = client.json("GET", "/api/uploads/race-old-23")
+            check("restart after race: deleted upload stays absent",
+                  st == 404, f"status={st}")
+            if race_ok:
+                for round_no in range(24):
+                    client.json("DELETE", f"/api/uploads/race-new-{round_no}")
 
         # ---- T10 large record streaming + bounded RSS -------------------
         big_url = "http://big.example/large"

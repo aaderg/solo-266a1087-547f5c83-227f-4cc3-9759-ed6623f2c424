@@ -122,6 +122,14 @@ class Store:
         ):
             os.makedirs(d, exist_ok=True)
         self._ingest_lock = threading.Lock()
+        # Serializes *publishing/unpublishing* files against metadata commits.
+        # Ingestion publishes bodies/prefixes and commits rows while holding
+        # this lock; deletion commits row removals and unlinks files under the
+        # same lock.  Without it, an upload that deduplicates against a body
+        # owned by an upload being deleted could commit a row whose blob file
+        # the deletion then removes (or vice versa), producing receipts that
+        # cannot be exported after a restart.
+        self._mutation_lock = threading.RLock()
         self._init_db()
 
     # -- connection ---------------------------------------------------------
@@ -152,6 +160,11 @@ class Store:
     def ingest_lock(self) -> threading.Lock:
         """Serializes ingestion (file publish + commit)."""
         return self._ingest_lock
+
+    @property
+    def mutation_lock(self) -> threading.RLock:
+        """Serializes file publication vs. file removal + metadata commits."""
+        return self._mutation_lock
 
     # -- startup recovery ---------------------------------------------------
 
@@ -253,6 +266,24 @@ class Store:
         """Publish staged files and atomically commit all metadata."""
 
         receipt_json = json.dumps(receipt, ensure_ascii=False, separators=(",", ":"))
+        with self._mutation_lock:
+            self._commit_ingestion_locked(
+                request_id=request_id,
+                content_sha256=content_sha256,
+                size_bytes=size_bytes,
+                receipt_json=receipt_json,
+                parts=parts,
+            )
+
+    def _commit_ingestion_locked(
+        self,
+        *,
+        request_id: str,
+        content_sha256: str,
+        size_bytes: int,
+        receipt_json: str,
+        parts: list[RecordParts],
+    ) -> None:
         conn = self.connect()
         published_prefixes: list[str] = []
         published_blobs: list[str] = []
@@ -422,6 +453,10 @@ class Store:
     # -- deletion -----------------------------------------------------------
 
     def delete_upload(self, request_id: str) -> dict[str, int]:
+        with self._mutation_lock:
+            return self._delete_upload_locked(request_id)
+
+    def _delete_upload_locked(self, request_id: str) -> dict[str, int]:
         conn = self.connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -458,6 +493,10 @@ class Store:
 
     def delete_records(self, refs: list[str]) -> dict[str, Any]:
         """Delete records matching internal uid or WARC-Record-ID."""
+        with self._mutation_lock:
+            return self._delete_records_locked(refs)
+
+    def _delete_records_locked(self, refs: list[str]) -> dict[str, Any]:
         matched: list[sqlite3.Row] = []
         seen_uids: set[str] = set()
         for ref in refs:
